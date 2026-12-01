@@ -60,12 +60,24 @@ outputs:
 runs:
   using: composite
   steps:
+    # hashFiles() only sees the workspace, and the action lives outside it.
+    - name: Tool build key
+      id: key
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        DART_VERSION: ${{ inputs.dart-sdk }}
+      run: |
+        hash=$(cat "$ACTION_PATH/pubspec.yaml" "$ACTION_PATH"/bin/*.dart "$ACTION_PATH"/lib/src/*.dart |
+          { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)
+        echo "key=mutant-$RUNNER_OS-$RUNNER_ARCH-$DART_VERSION-$hash" >> "$GITHUB_OUTPUT"
+
     - name: Cache tool build
       id: cache
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/mutant_bin
-        key: mutant-${{ runner.os }}-${{ runner.arch }}-${{ inputs.dart-sdk }}-${{ hashFiles(format('{0}/pubspec.yaml', github.action_path), format('{0}/lib/**', github.action_path), format('{0}/bin/**', github.action_path)) }}
+        key: ${{ steps.key.outputs.key }}
 
     - name: Build mutant
       id: build
