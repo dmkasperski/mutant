@@ -1,0 +1,108 @@
+name: mutant
+description: Mutation testing for Flutter/Dart packages — annotates the changes your tests do not notice.
+author: dmkasperski
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  working-directory:
+    description: Package root (where pubspec.yaml is), relative to the repository root.
+    default: .
+  base:
+    description: >-
+      Git ref to compare against. Only lines changed since this ref are mutated. Default: on
+      pull requests the merge base with the PR's base branch; otherwise the whole package.
+    default: ''
+  all:
+    description: Mutate the whole package instead of the diff.
+    default: 'false'
+  threshold:
+    description: Fail the step when the mutation score is below this percentage.
+    default: ''
+  annotations:
+    description: Warning annotations on surviving mutants plus a job summary table.
+    default: 'true'
+  args:
+    description: Extra arguments for `mutant run`, e.g. `--exclude lib/generated/ -j 4`.
+    default: ''
+  flutter:
+    description: Flutter command if it is not `flutter` on PATH, e.g. `fvm flutter`.
+    default: ''
+  dart-sdk:
+    description: >-
+      Dart SDK version used to build the tool itself (independent of your Flutter version).
+    default: '3.13.1'
+  upload-report:
+    description: Upload the JSON report as a workflow artifact.
+    default: 'true'
+
+outputs:
+  score:
+    description: Mutation score in percent (empty when there was nothing to mutate).
+    value: ${{ steps.run.outputs.score }}
+  survived:
+    description: Number of surviving mutants.
+    value: ${{ steps.run.outputs.survived }}
+  no-coverage:
+    description: Number of mutants no test executes.
+    value: ${{ steps.run.outputs.no-coverage }}
+  report:
+    description: Path of the JSON report.
+    value: ${{ steps.run.outputs.report }}
+  base:
+    description: The git ref the diff was taken against (empty for a whole-package run).
+    value: ${{ steps.scope.outputs.base }}
+  skill-dir:
+    description: Directory of the agent skill shipped with this action (for AI follow-up steps).
+    value: ${{ steps.build.outputs.skill-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Cache tool build
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/mutant_bin
+        key: mutant-${{ runner.os }}-${{ runner.arch }}-${{ inputs.dart-sdk }}-${{ hashFiles(format('{0}/pubspec.yaml', github.action_path), format('{0}/lib/**', github.action_path), format('{0}/bin/**', github.action_path)) }}
+
+    - name: Build mutant
+      id: build
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        DART_VERSION: ${{ inputs.dart-sdk }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        BIN_DIR: ${{ runner.temp }}/mutant_bin
+      run: "\"$ACTION_PATH/tool/ci/build.sh\""
+
+    - name: Pick the scope
+      id: scope
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_ALL: ${{ inputs.all }}
+      run: "\"$GITHUB_ACTION_PATH/tool/ci/scope.sh\""
+
+    - name: Run mutant
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SCOPE_ARGS: ${{ steps.scope.outputs.args }}
+        THRESHOLD: ${{ inputs.threshold }}
+        ANNOTATIONS: ${{ inputs.annotations }}
+        EXTRA_ARGS: ${{ inputs.args }}
+        FLUTTER_CMD: ${{ inputs.flutter }}
+        REPORT_DIR: ${{ runner.temp }}/mutant_reports
+      run: "\"$GITHUB_ACTION_PATH/tool/ci/run.sh\""
+
+    - name: Upload report
+      if: always() && inputs.upload-report == 'true' && steps.run.outputs.report != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: mutant-report-${{ github.job }}-${{ strategy.job-index }}
+        path: ${{ runner.temp }}/mutant_reports
+        if-no-files-found: ignore

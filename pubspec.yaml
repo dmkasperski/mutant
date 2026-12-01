@@ -1,0 +1,30 @@
+name: mutant
+description: >-
+  Mutation testing for Flutter and Dart packages. Finds code changes your tests
+  do not notice — including in widget and golden tests — with CI annotations and
+  an Agent Skill that writes the missing tests.
+version: 0.1.0
+repository: https://github.com/dmkasperski/mutant
+issue_tracker: https://github.com/dmkasperski/mutant/issues
+topics:
+  - testing
+  - mutation-testing
+  - flutter
+  - golden-tests
+  - ci
+
+environment:
+  sdk: ^3.13.0
+
+executables:
+  mutant:
+
+dependencies:
+  analyzer: ^14.7.0
+  args: ^2.7.0
+  crypto: ^3.0.6
+  path: ^1.9.1
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

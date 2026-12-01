@@ -1,0 +1,9 @@
+.dart_tool/
+build/
+pubspec.lock
+e2e/**/.dart_tool/
+e2e/**/build/
+e2e/**/pubspec.lock
+e2e/**/test/**/failures/
+/bin/mutant
+*.exe

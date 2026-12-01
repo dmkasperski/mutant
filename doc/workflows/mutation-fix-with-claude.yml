@@ -1,0 +1,65 @@
+# Optional: when a maintainer adds the `mutation-fix` label to a pull request,
+# mutant finds the changes its tests miss and Claude writes the missing
+# tests, re-verifies them with mutant and pushes them to the PR branch.
+#
+# Needs the ANTHROPIC_API_KEY secret (or CLAUDE_CODE_OAUTH_TOKEN) and the Claude
+# GitHub app: https://github.com/anthropics/claude-code-action
+name: Mutation fix (Claude)
+
+on:
+  pull_request:
+    types: [labeled]
+
+jobs:
+  fix:
+    # Same-repository PRs only: fork PRs do not get secrets or write access.
+    if: >-
+      github.event.label.name == 'mutation-fix' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - id: mutant
+        uses: dmkasperski/mutant@master  # a version tag after the first release
+        # No threshold here: survivors are what Claude is about to fix.
+
+      - if: steps.mutant.outputs.survived != '0' || steps.mutant.outputs.no-coverage != '0'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            Follow the skill in ${{ steps.mutant.outputs.skill-dir }}/SKILL.md.
+
+            mutant already ran on this pull request. Its JSON report is at
+            ${{ steps.mutant.outputs.report }}; the scope was
+            `--diff ${{ steps.mutant.outputs.base }}` (use the same flags when re-verifying).
+            The `mutant` command is on PATH.
+
+            1. Triage every `survived` and `noCoverage` mutant as the skill describes.
+            2. Write tests for the bugs in the tests. Do not change files under lib/.
+            3. Re-verify them with `mutant run --diff ${{ steps.mutant.outputs.base }} --only <key> ...`
+               and run `flutter test`.
+            4. Commit only the test files with a message like
+               "test: cover changes flagged by mutation testing" and push to this branch.
+            5. Comment on PR #${{ github.event.pull_request.number }} with `gh pr comment`:
+               score before → after, tests added, and any mutant you left with its reason.
+          claude_args: >-
+            --add-dir ${{ steps.mutant.outputs.skill-dir }}
+            --add-dir ${{ runner.temp }}
+            --max-turns 80
+            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(mutant:*),Bash(jq:*),Bash(git:*),Bash(gh pr comment:*)"

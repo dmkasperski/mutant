@@ -1,0 +1,10 @@
+# .pubignore replaces .gitignore for `dart pub publish`, so it repeats it.
+.dart_tool/
+build/
+pubspec.lock
+/bin/mutant
+*.exe
+# Repository-only files.
+.github/
+e2e/
+tool/ci/

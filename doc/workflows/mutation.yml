@@ -1,0 +1,30 @@
+# Mutation testing on every pull request: mutates only the lines the PR
+# changes, annotates the ones no test notices, fails below the threshold.
+name: Mutation testing
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the diff needs the merge base with the target branch
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - uses: dmkasperski/mutant@master  # a version tag after the first release
+        with:
+          threshold: 80
+          # working-directory: packages/my_package   # in a monorepo
+          # args: --exclude lib/generated/

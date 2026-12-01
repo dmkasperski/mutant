@@ -1,0 +1,10 @@
+{
+  "name": "mutant",
+  "description": "Mutation testing for Flutter/Dart packages with the mutant CLI: finds code changes your tests do not notice (including widget and golden tests), writes the missing tests and re-verifies them.",
+  "version": "0.1.0",
+  "author": { "name": "dmkasperski" },
+  "homepage": "https://github.com/dmkasperski/mutant",
+  "repository": "https://github.com/dmkasperski/mutant",
+  "license": "BSD-3-Clause",
+  "keywords": ["flutter", "dart", "testing", "mutation-testing"]
+}

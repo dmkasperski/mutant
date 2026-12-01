@@ -1,0 +1,14 @@
+{
+  "name": "mutant",
+  "description": "mutant: mutation testing for Flutter and Dart packages.",
+  "owner": {
+    "name": "dmkasperski"
+  },
+  "plugins": [
+    {
+      "name": "mutant",
+      "source": "./",
+      "description": "Mutation testing for Flutter/Dart: finds changes your tests do not notice and writes the missing tests."
+    }
+  ]
+}
