@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          # The oldest Dart the package supports (pubspec.yaml); keep in sync
+          # with `dart-sdk` in action.yml.
+          sdk: 3.13.1
+
+      - run: dart pub get
+
+      - name: Verify formatting
+        run: dart format --output=none --set-exit-if-changed lib bin test
+
+      - name: Analyze
+        run: dart analyze --fatal-infos
+
+      - name: Run unit tests
+        run: dart test
+
+      - name: Check the CI scripts
+        run: bash -n tool/ci/*.sh .github/scripts/*.sh
+
+      - name: Publish dry-run
+        run: dart pub publish --dry-run
+
+  e2e:
+    # Runs the action itself on the fixture app: mutation testing with a real
+    # Flutter, golden tests included, on Linux and macOS.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+        working-directory: e2e/sample_app
+
+      - id: mutant
+        uses: ./
+        with:
+          working-directory: e2e/sample_app
+          all: true
+
+      - name: Check the result
+        shell: bash
+        env:
+          REPORT: ${{ steps.mutant.outputs.report }}
+          SURVIVED: ${{ steps.mutant.outputs.survived }}
+        run: |
+          set -euo pipefail
+          # The fixture's tests miss the discount boundary and zero prices on purpose.
+          test "$SURVIVED" -ge 4
+          jq -e '.summary.killed > 10' "$REPORT"
+          jq -e '.summary.killedByGolden > 0' "$REPORT"
+          jq -e '[.mutants[] | select(.status == "survived" and .file == "lib/cart.dart" and .line == 23)] | length > 0' "$REPORT"
+          # Sources and goldens are back to what was checked out.
+          git diff --exit-code
+          test -z "$(git status --porcelain e2e/sample_app/lib e2e/sample_app/test)"
+
+  pana:
+    # pub.dev scores with the latest stable SDK and the latest pana, so
+    # neither is pinned here.
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install pana
+        run: dart pub global activate pana
+
+      - name: Score with pana
+        run: dart pub global run pana . --no-warning --exit-code-threshold 0
+
+  changelog:
+    # Only on pull requests: a fragment is what a reviewer looks for, and by
+    # the time a release is cut the fragments are already collected.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for a changelog fragment
+        run: .github/scripts/check_changelog.sh
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}

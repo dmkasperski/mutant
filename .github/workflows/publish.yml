@@ -1,0 +1,170 @@
+name: Publish
+
+# Publishes to pub.dev when a `v<version>` tag is pushed. pub.dev accepts it
+# only from this repository, for tags matching `v{{version}}`, and from the
+# `pub.dev` environment (package Admin tab → Automated publishing). That can
+# only be switched on once the package exists, so the very first version is
+# published by hand (see CONTRIBUTING.md).
+#
+# Before that, `version` checks that the release is the next one on its major
+# line and that the public API change fits the bump. A release for an older
+# major line also waits for approval in `pub.dev-maintenance`. After it, the
+# release's CHANGELOG section becomes a GitHub release.
+#
+# Running it by hand verifies the package archive without publishing.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.check.outputs.package }}
+      version: ${{ steps.check.outputs.version }}
+      previous: ${{ steps.check.outputs.previous }}
+      maintenance: ${{ steps.check.outputs.maintenance }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the version
+        id: check
+        run: .github/scripts/check_release.sh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+      - uses: subosito/flutter-action@v2
+        if: steps.check.outputs.previous != ''
+        with:
+          channel: stable
+          cache: true
+
+      - name: Check the bump against the public API
+        if: steps.check.outputs.previous != ''
+        env:
+          PACKAGE: ${{ steps.check.outputs.package }}
+          PREVIOUS: ${{ steps.check.outputs.previous }}
+        run: |
+          if ! ls lib/*.dart >/dev/null 2>&1; then
+            echo "No public library under lib/, so there is no API to compare."
+            exit 0
+          fi
+          flags=()
+          grep -q 'sdk: flutter' pubspec.yaml && flags+=(--force-use-flutter)
+          dart pub global activate dart_apitool
+          dart pub global run dart_apitool:main diff \
+            --old "pub://$PACKAGE/$PREVIOUS" \
+            --new . \
+            "${flags[@]}"
+
+  maintenance-approval:
+    needs: version
+    if: needs.version.outputs.maintenance == 'true'
+    environment: pub.dev-maintenance
+    runs-on: ubuntu-latest
+
+    steps:
+      - run: echo "Approved maintenance release ${{ needs.version.outputs.version }}."
+
+  publish:
+    needs: [test, version, maintenance-approval]
+    if: >-
+      !cancelled() &&
+      needs.test.result == 'success' &&
+      (needs.version.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && needs.version.result == 'skipped')) &&
+      contains(fromJSON('["success", "skipped"]'), needs.maintenance-approval.result)
+    permissions:
+      id-token: write
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@953e9604f31f14b7fb8d90dd913e6205a6c8eeeb # main, until a v1 release includes test-run
+    with:
+      environment: pub.dev
+      test-run: ${{ github.event_name == 'workflow_dispatch' }}
+
+  github-release:
+    needs: [version, publish]
+    if: github.event_name == 'push' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create the GitHub release from the CHANGELOG section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          awk -v v="## $VERSION" '
+            $0 == v { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" --verify-tag --title "v$VERSION" --notes-file notes.md
+
+  action-tag:
+    # `uses: dmkasperski/mutant@v<major>` follows the latest release of that
+    # major line.
+    needs: [version, github-release]
+    if: needs.version.outputs.maintenance != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Move the major tag
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          major="v${VERSION%%.*}"
+          git tag -f "$major" "v$VERSION"
+          git push -f origin "refs/tags/$major"
+
+  binaries:
+    # For projects whose Dart is older than the tool needs.
+    needs: [version, github-release]
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: macos-13, name: macos-x64 }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.13.1
+
+      - run: dart pub get
+
+      - run: dart compile exe bin/mutant.dart -o mutant
+
+      - run: tar czf mutant-${{ matrix.name }}.tar.gz mutant
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release upload "v$VERSION" mutant-${{ matrix.name }}.tar.gz
