@@ -102,8 +102,7 @@ class Project {
     List<String> cmd;
     if (flutterBin != null) {
       cmd = flutterBin.split(' ').where((s) => s.isNotEmpty).toList();
-    } else if (File(p.join(root, '.fvmrc')).existsSync() ||
-        File(p.join(root, '.fvm', 'fvm_config.json')).existsSync()) {
+    } else if (usesFvm(root)) {
       cmd = ['fvm', 'flutter'];
     } else {
       cmd = ['flutter'];
@@ -111,6 +110,18 @@ class Project {
     final project = Project._(root, nameMatch.group(1)!, cmd);
     await project._readVersion();
     return project;
+  }
+
+  /// Whether [dir] or one of its ancestors has an fvm config. fvm itself
+  /// looks up the tree, so a monorepo pins Flutter once at its root.
+  static bool usesFvm(String dir) {
+    for (var d = dir; ; d = p.dirname(d)) {
+      if (File(p.join(d, '.fvmrc')).existsSync() ||
+          File(p.join(d, '.fvm', 'fvm_config.json')).existsSync()) {
+        return true;
+      }
+      if (p.dirname(d) == d) return false;
+    }
   }
 
   Future<ProcessResult> flutter(List<String> args) => Process.run(
