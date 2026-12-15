@@ -6,5 +6,9 @@ pubspec.lock
 *.exe
 # Repository-only files.
 .github/
+changelog.d/
 e2e/
 tool/ci/
+CLAUDE.md
+.claude/
+**/failures/

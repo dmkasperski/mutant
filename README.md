@@ -197,6 +197,11 @@ Then ask: *"run mutation testing on this branch and fix what it finds"*.
   the next.
 - Windows is not supported.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) — development setup, changelog fragments and how releases
+are cut and published.
+
 ## License
 
 BSD 3-Clause — see [LICENSE](LICENSE).
