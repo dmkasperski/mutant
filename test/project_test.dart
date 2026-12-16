@@ -41,4 +41,42 @@ void main() {
       expect(Project.usesFvm(package), isFalse);
     });
   });
+
+  group('dependsOnFlutter', () {
+    test('is true for a dependency on the Flutter SDK', () {
+      expect(
+        Project.dependsOnFlutter('''
+name: app
+dependencies:
+  flutter:
+    sdk: flutter
+'''),
+        isTrue,
+      );
+    });
+
+    test('is true for a dev dependency on flutter_test', () {
+      expect(
+        Project.dependsOnFlutter('''
+name: app
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+'''),
+        isTrue,
+      );
+    });
+
+    test('is false for a package that depends on package:test only', () {
+      expect(
+        Project.dependsOnFlutter('''
+name: tool
+description: Mentions flutter, but does not depend on it.
+dev_dependencies:
+  test: ^1.25.0
+'''),
+        isFalse,
+      );
+    });
+  });
 }

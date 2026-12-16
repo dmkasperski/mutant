@@ -54,7 +54,7 @@ class EngineOptions {
   /// of pixel diffs on this machine; originals are restored afterwards.
   final bool goldenRebaseline;
 
-  /// Per-test timeout passed to `flutter test --timeout`.
+  /// Per-test timeout passed to `flutter test --timeout` or `dart test --timeout`.
   final Duration? testTimeout;
 
   /// Other packages (relative paths) whose tests exercise this one.
@@ -960,7 +960,10 @@ Future<void> main() async {
         'name': project.name,
         'flutter': project.flutterVersion,
         'dart': project.dartVersion,
-        'flutterCommand': project.flutterCmd.join(' '),
+        if (project.usesFlutter)
+          'flutterCommand': project.sdkCmd.join(' ')
+        else
+          'dartCommand': project.sdkCmd.join(' '),
       },
       'scope': {
         'mode': scopeMode,

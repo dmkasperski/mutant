@@ -1,4 +1,4 @@
-/// Project discovery: flutter command, SDK path, git diff targets, import graph.
+/// Project discovery: flutter or dart command, SDK path, git diff targets, import graph.
 library;
 
 import 'dart:convert';
@@ -15,17 +15,24 @@ class TestPackage {
 }
 
 class Project {
-  Project._(this.root, this.name, this.flutterCmd);
+  Project._(this.root, this.name, this.sdkCmd, {required this.usesFlutter});
 
   final String root;
   final String name;
 
-  /// Command prefix used to invoke flutter, e.g. `['flutter']` or `['fvm', 'flutter']`.
-  final List<String> flutterCmd;
+  /// Command prefix that runs `flutter` for a Flutter package and `dart`
+  /// otherwise, e.g. `['flutter']`, `['fvm', 'flutter']` or `['dart']`.
+  final List<String> sdkCmd;
+
+  /// Whether tests run with `flutter test`. They run with `dart test` for a
+  /// package that doesn't depend on the Flutter SDK, unless `--flutter` names
+  /// the command to use.
+  final bool usesFlutter;
 
   String? flutterRoot;
   String? flutterVersion;
   String? dartVersion;
+  String? _dartSdkPath;
 
   String get libDir => p.join(root, 'lib');
   String get testDir => p.join(root, 'test');
@@ -68,7 +75,8 @@ class Project {
     testPackages.add(TestPackage(dir, name));
   }
 
-  /// The package root a test file belongs to (where `flutter test` must run).
+  /// The package root a test file belongs to (where `flutter test` or `dart test`
+  /// must run).
   String packageRootFor(String file) {
     for (final t in testPackages) {
       if (p.isWithin(t.root, file)) return t.root;
@@ -85,7 +93,9 @@ class Project {
       r'^name:\s*([A-Za-z0-9_]+)',
       multiLine: true,
     ).firstMatch(pubspec.readAsStringSync())?.group(1);
-    return name == null ? null : Project._(root, name, const ['flutter']);
+    return name == null
+        ? null
+        : Project._(root, name, const ['flutter'], usesFlutter: true);
   }
 
   static Future<Project> open(String dir, {String? flutterBin}) async {
@@ -94,23 +104,40 @@ class Project {
     if (!pubspec.existsSync()) {
       throw StateError('No pubspec.yaml in $root — run from a package root.');
     }
+    final src = pubspec.readAsStringSync();
     final nameMatch = RegExp(
       r'^name:\s*([A-Za-z0-9_]+)',
       multiLine: true,
-    ).firstMatch(pubspec.readAsStringSync());
+    ).firstMatch(src);
     if (nameMatch == null) throw StateError('Cannot read package name.');
-    List<String> cmd;
+    final usesFlutter = flutterBin != null || dependsOnFlutter(src);
+    final tool = usesFlutter ? 'flutter' : 'dart';
+    final List<String> cmd;
     if (flutterBin != null) {
       cmd = flutterBin.split(' ').where((s) => s.isNotEmpty).toList();
     } else if (usesFvm(root)) {
-      cmd = ['fvm', 'flutter'];
+      cmd = ['fvm', tool];
     } else {
-      cmd = ['flutter'];
+      cmd = [tool];
     }
-    final project = Project._(root, nameMatch.group(1)!, cmd);
-    await project._readVersion();
+    final project = Project._(
+      root,
+      nameMatch.group(1)!,
+      cmd,
+      usesFlutter: usesFlutter,
+    );
+    if (usesFlutter) {
+      await project._readFlutterVersion();
+    } else {
+      await project._readDartVersion();
+    }
     return project;
   }
+
+  /// Whether the pubspec in [pubspec] has a dependency on the Flutter SDK,
+  /// such as `flutter_test: {sdk: flutter}`.
+  static bool dependsOnFlutter(String pubspec) =>
+      RegExp(r'^\s+sdk:\s*flutter\s*$', multiLine: true).hasMatch(pubspec);
 
   /// Whether [dir] or one of its ancestors has an fvm config. fvm itself
   /// looks up the tree, so a monorepo pins Flutter once at its root.
@@ -124,19 +151,19 @@ class Project {
     }
   }
 
-  Future<ProcessResult> flutter(List<String> args) => Process.run(
-    flutterCmd.first,
-    [...flutterCmd.skip(1), ...args],
-    workingDirectory: root,
-  );
+  /// Runs [sdkCmd] with [args] in the package root.
+  Future<ProcessResult> sdk(List<String> args) => Process.run(sdkCmd.first, [
+    ...sdkCmd.skip(1),
+    ...args,
+  ], workingDirectory: root);
 
-  Future<void> _readVersion() async {
-    final r = await flutter(['--version', '--machine']);
+  Future<void> _readFlutterVersion() async {
+    final r = await sdk(['--version', '--machine']);
     final out = r.stdout.toString();
     final i = out.indexOf('{');
     if (r.exitCode != 0 || i < 0) {
       throw StateError(
-        'Could not run `${flutterCmd.join(' ')} --version`: ${r.stderr}',
+        'Could not run `${sdkCmd.join(' ')} --version`: ${r.stderr}',
       );
     }
     final json = jsonDecode(
@@ -147,15 +174,44 @@ class Project {
     dartVersion = json['dartSdkVersion'] as String?;
   }
 
-  String get dartSdkPath => p.join(flutterRoot!, 'bin', 'cache', 'dart-sdk');
+  /// Reads the version and the SDK path of [sdkCmd] from a script that it
+  /// runs. Neither `dart --version` nor `dart info` prints the path, and
+  /// `dart` may be a wrapper script, as it is in Flutter's `bin/`.
+  Future<void> _readDartVersion() async {
+    final dir = Directory.systemTemp.createTempSync('mutant_sdk');
+    try {
+      final script = File(p.join(dir.path, 'sdk.dart'))
+        ..writeAsStringSync(r'''
+import 'dart:io';
+
+void main() {
+  print(Platform.resolvedExecutable);
+  print(Platform.version.split(' ').first);
+}
+''');
+      // Runs in the package root: fvm picks the version from its config there.
+      final r = await sdk([script.path]);
+      final lines = r.stdout.toString().trim().split('\n');
+      if (r.exitCode != 0 || lines.length < 2) {
+        throw StateError('Could not run `${sdkCmd.join(' ')}`: ${r.stderr}');
+      }
+      _dartSdkPath = p.dirname(p.dirname(lines[0].trim()));
+      dartVersion = lines[1].trim();
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
+  }
+
+  String get dartSdkPath =>
+      _dartSdkPath ?? p.join(flutterRoot!, 'bin', 'cache', 'dart-sdk');
 
   Future<void> ensurePubGet() async {
     if (File(p.join(root, '.dart_tool', 'package_config.json')).existsSync()) {
       return;
     }
-    final r = await flutter(['pub', 'get']);
+    final r = await sdk(['pub', 'get']);
     if (r.exitCode != 0) {
-      throw StateError('flutter pub get failed: ${r.stderr}');
+      throw StateError('${sdkCmd.last} pub get failed: ${r.stderr}');
     }
   }
 
