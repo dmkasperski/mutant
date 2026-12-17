@@ -72,6 +72,8 @@ class TestRunner {
     bool failFast = false,
     int chunkSize = 200,
     String label = '',
+    void Function(Map<String, SuiteResult> results)? onResults,
+    bool Function(String file)? skip,
   }) async {
     // `flutter test` runs per package: tests of an extra test package (e.g.
     // example/) run from that package's root.
@@ -80,13 +82,14 @@ class TestRunner {
       byRoot.putIfAbsent(project.packageRootFor(f), () => []).add(f);
     }
     final results = <String, SuiteResult>{};
+    var skipped = 0;
     for (final entry in byRoot.entries) {
       results.addAll(
         await _runIn(
           entry.key,
           entry.value,
           total: files.length,
-          done: () => results.length,
+          done: () => results.length + skipped,
           hangTimeout: hangTimeout,
           coveragePath: coveragePath,
           testTimeout: testTimeout,
@@ -95,6 +98,9 @@ class TestRunner {
           failFast: failFast,
           chunkSize: chunkSize,
           label: label,
+          onResults: onResults,
+          skip: skip,
+          onSkipped: (n) => skipped += n,
         ),
       );
     }
@@ -114,11 +120,21 @@ class TestRunner {
     required bool failFast,
     required int chunkSize,
     required String label,
+    required void Function(Map<String, SuiteResult> results)? onResults,
+    required bool Function(String file)? skip,
+    required void Function(int count) onSkipped,
   }) async {
     final results = <String, SuiteResult>{};
     var remaining = [...files];
     var attempts = 0;
-    while (remaining.isNotEmpty) {
+    while (true) {
+      // A file whose answer an earlier chunk already settled is not run.
+      if (skip != null) {
+        final before = remaining.length;
+        remaining = remaining.where((f) => !skip(f)).toList();
+        onSkipped(before - remaining.length);
+      }
+      if (remaining.isEmpty) break;
       final chunk = remaining.take(chunkSize).toList();
       final r = await _invoke(
         cwd,
@@ -130,11 +146,17 @@ class TestRunner {
         concurrencyOverride ?? concurrency,
         failFast,
       );
-      results.addEntries(r.entries.where((e) => e.value.completed));
+      final completed = {
+        for (final e in r.entries)
+          if (e.value.completed) e.key: e.value,
+      };
+      results.addAll(completed);
+      if (completed.isNotEmpty) onResults?.call(completed);
       final notDone = chunk.where((f) => !(r[f]?.completed ?? false)).toList();
       final progressed = notDone.length < chunk.length;
       if (notDone.isNotEmpty && (!progressed || ++attempts > 50)) {
         // No progress: record what we have as errors so we do not loop.
+        final marked = <String, SuiteResult>{};
         for (final f in notDone) {
           final s = r[f] ?? SuiteResult(f);
           if (s.firstMs != null) {
@@ -146,8 +168,10 @@ class TestRunner {
             s.loadMessage ??=
                 'Suite did not complete (runner made no progress)';
           }
-          results[f] = s;
+          marked[f] = s;
         }
+        results.addAll(marked);
+        onResults?.call(marked);
         remaining = remaining.skip(chunk.length).toList();
         continue;
       }

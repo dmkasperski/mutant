@@ -34,6 +34,7 @@ class EngineOptions {
     this.goldenRebaseline = true,
     this.testTimeout,
     this.testPackages = const [],
+    this.resume = const [],
   });
 
   final String? diffBase;
@@ -59,16 +60,24 @@ class EngineOptions {
 
   /// Other packages (relative paths) whose tests exercise this one.
   final List<String> testPackages;
+
+  /// The `mutants` of an earlier report: a mutant with the same key takes
+  /// over its result instead of running again.
+  final List<Map<String, Object?>> resume;
 }
 
 class Engine {
-  Engine(this.project, this.opts, {required this.log})
+  Engine(this.project, this.opts, {required this.log, this.saveReport})
     : backup = Backup(project),
       runner = TestRunner(project, concurrency: opts.concurrency, log: log);
 
   final Project project;
   final EngineOptions opts;
   final void Function(String) log;
+
+  /// Writes the report with the results so far and returns its path. Called
+  /// as results come in, so that a run that is stopped keeps them.
+  final String Function()? saveReport;
   final Backup backup;
   final TestRunner runner;
 
@@ -125,6 +134,7 @@ class Engine {
     await project.ensurePubGet();
     await _phase('scope', _scope);
     await _phase('discovery', _discover);
+    if (opts.resume.isNotEmpty) _resume();
     if (opts.dryRun || mutants.every((m) => m.status != MutantStatus.pending)) {
       finishedAt = DateTime.now();
       return;
@@ -139,6 +149,13 @@ class Engine {
       stderr.writeln('\n✋ $s — killing tests and restoring files…');
       await runner.killCurrent();
       _cleanup();
+      final left = mutants.where((m) => m.status == MutantStatus.pending);
+      warnings.add(
+        'Interrupted: ${left.length} mutants did not finish. Pass this report '
+        'to `mutant run --resume` with the same options to finish them.',
+      );
+      final path = saveReport?.call();
+      if (path != null) stderr.writeln('Results so far: $path');
       exit(130);
     }
 
@@ -658,6 +675,17 @@ Future<void> main() async {
 ''';
   }
 
+  /// Gives the pending mutants that [EngineOptions.resume] has a result for
+  /// that result.
+  void _resume() {
+    final byKey = {for (final m in opts.resume) m['key']: m};
+    var n = 0;
+    for (final m in mutants.where((m) => m.status == MutantStatus.pending)) {
+      if (byKey[m.key] case final json? when m.resumeFrom(json)) n++;
+    }
+    log('  resumed $n of ${mutants.length} mutants from the earlier report');
+  }
+
   Future<void> _runRounds() async {
     testTimeoutUsed = _testTimeout();
     hangUsed = _hang();
@@ -668,15 +696,23 @@ Future<void> main() async {
       '  ${runnable.length} mutants to run, test timeout '
       '${testTimeoutUsed!.inSeconds}s, hang watchdog ${hangUsed!.inSeconds}s',
     );
-    // Round 1: closest test file. Round 2: all remaining test files.
+    // Round 1: closest test file. Round 2: all remaining test files, the
+    // second file of every survivor first, then the third, and so on, so that
+    // a mutant one file kills or hangs on runs no further files after that
+    // file's chunk.
     final round1 = [for (final m in runnable) (m, m.testFiles.first)];
     await _runPairs(round1, 'round 1');
-    final survivors = runnable.where((m) => m.status == MutantStatus.pending);
+    final survivors = runnable
+        .where((m) => m.status == MutantStatus.pending)
+        .toList();
     final round2 = [
-      for (final m in survivors)
-        for (final t in m.testFiles.skip(1)) (m, t),
+      for (var i = 1; survivors.any((m) => i < m.testFiles.length); i++)
+        for (final m in survivors)
+          if (i < m.testFiles.length) (m, m.testFiles[i]),
     ];
-    if (round2.isNotEmpty) await _runPairs(round2, 'round 2');
+    if (round2.isNotEmpty) {
+      await _runPairs(round2, 'round 2', skipDecided: true);
+    }
     await _confirmTimeouts(runnable);
     for (final m in runnable.where((m) => m.status == MutantStatus.pending)) {
       m.status = MutantStatus.survived;
@@ -748,6 +784,7 @@ Future<void> main() async {
     String label, {
     int? concurrency,
     bool failFast = false,
+    bool skipDecided = false,
   }) async {
     if (pairs.isEmpty) return;
     rounds++;
@@ -760,22 +797,28 @@ Future<void> main() async {
     if (label.isNotEmpty) {
       log('  $label: ${pairs.length} (mutant × test file) suites');
     }
-    final res = await runner.run(
+    await runner.run(
       byPath.keys.toList(),
       hangTimeout: hangUsed!,
       testTimeout: testTimeoutUsed,
       concurrencyOverride: concurrency,
       failFast: failFast,
       label: label,
+      skip: skipDecided
+          ? (path) => byPath[path]!.$1.status != MutantStatus.pending
+          : null,
+      onResults: (res) {
+        res.forEach((path, s) {
+          final (m, testRel) = byPath[path]!;
+          _apply(m, testRel, s);
+        });
+        saveReport?.call();
+      },
     );
     wrappersRun += pairs.length;
     for (final path in byPath.keys) {
       backup.restoreOne(path);
     }
-    res.forEach((path, s) {
-      final (m, testRel) = byPath[path]!;
-      _apply(m, testRel, s);
-    });
   }
 
   void _apply(Mutant m, String testRel, SuiteResult s) {
@@ -849,6 +892,7 @@ Future<void> main() async {
         if (s != null) _apply(m, t, s);
       }
       if (m.status == MutantStatus.pending) m.status = MutantStatus.survived;
+      saveReport?.call();
     }
   }
 

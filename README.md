@@ -67,11 +67,16 @@ Run from the package root (the directory with `pubspec.yaml`):
 | The whole package (an audit) | `mutant run --all` |
 | List mutants without running | `mutant run --all --dry-run` |
 | Re-check mutants after adding tests | `mutant run --all --only 3b9c80943a --only 9676a0b1c8` |
+| Finish a run that was stopped | `mutant run --all --resume .dart_tool/mutant/reports/<report>.json` |
 | Fail below a score | `mutant run --diff origin/main --threshold 80` |
 | A library whose `example/` app tests it too | `mutant run --all --test-package example` |
 
 The project's Flutter is used for tests: `fvm` is detected; anything else via
 `--flutter "<command>"`. `mutant --help` lists every option.
+
+The report is saved as results come in, so a run that is stopped keeps the mutants it finished.
+`--resume` with that report and the same options runs only the rest; a mutant whose code changed
+since then gets a new key and runs again.
 
 **Don't edit the package while a run is in progress** — mutants are written into `lib/` in place
 and restored at the end.
