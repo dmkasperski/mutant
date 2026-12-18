@@ -150,12 +150,31 @@ class Project {
   String get dartSdkPath => p.join(flutterRoot!, 'bin', 'cache', 'dart-sdk');
 
   Future<void> ensurePubGet() async {
-    if (File(p.join(root, '.dart_tool', 'package_config.json')).existsSync()) {
-      return;
-    }
+    if (hasPackageConfig(root)) return;
     final r = await flutter(['pub', 'get']);
     if (r.exitCode != 0) {
       throw StateError('flutter pub get failed: ${r.stderr}');
+    }
+  }
+
+  /// Whether pub has resolved the package at [dir]. A pub workspace member
+  /// (`resolution: workspace`) has no `.dart_tool/package_config.json` of its
+  /// own: pub writes it at the workspace root.
+  static bool hasPackageConfig(String dir) {
+    bool has(String d) =>
+        File(p.join(d, '.dart_tool', 'package_config.json')).existsSync();
+    if (has(dir)) return true;
+    final pubspec = File(p.join(dir, 'pubspec.yaml'));
+    if (!pubspec.existsSync() ||
+        !RegExp(
+          r'^resolution:\s*workspace\s*$',
+          multiLine: true,
+        ).hasMatch(pubspec.readAsStringSync())) {
+      return false;
+    }
+    for (var d = p.dirname(dir); ; d = p.dirname(d)) {
+      if (has(d)) return true;
+      if (p.dirname(d) == d) return false;
     }
   }
 

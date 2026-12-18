@@ -41,4 +41,44 @@ void main() {
       expect(Project.usesFvm(package), isFalse);
     });
   });
+
+  group('hasPackageConfig', () {
+    void pubspec(String content) =>
+        File(p.join(package, 'pubspec.yaml')).writeAsStringSync(content);
+
+    void packageConfig(String root) =>
+        File(p.join(root, '.dart_tool', 'package_config.json'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{}');
+
+    test('finds the package config in the package root', () {
+      pubspec('name: foo\n');
+      packageConfig(package);
+
+      expect(Project.hasPackageConfig(package), isTrue);
+    });
+
+    test('finds the workspace root package config for a workspace member', () {
+      pubspec('name: foo\nresolution: workspace\n');
+      packageConfig(dir.path);
+
+      expect(Project.hasPackageConfig(package), isTrue);
+    });
+
+    test(
+      'ignores a parent package config when the package is not a member',
+      () {
+        pubspec('name: foo\n');
+        packageConfig(dir.path);
+
+        expect(Project.hasPackageConfig(package), isFalse);
+      },
+    );
+
+    test('is false when pub has not run in the workspace', () {
+      pubspec('name: foo\nresolution: workspace\n');
+
+      expect(Project.hasPackageConfig(package), isFalse);
+    });
+  });
 }
