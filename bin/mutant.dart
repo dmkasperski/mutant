@@ -52,7 +52,9 @@ Future<void> _main(List<String> argv) async {
     ..addOption('project', defaultsTo: '.')
     ..addOption(
       'flutter',
-      help: 'Flutter command, e.g. "fvm flutter". Auto-detected.',
+      help:
+          'Flutter command, e.g. "fvm flutter". Auto-detected. A package that '
+          'does not depend on Flutter runs with `dart test` unless this is given.',
     );
   final run = ArgParser()
     ..addOption(

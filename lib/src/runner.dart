@@ -1,5 +1,6 @@
-/// Runs `flutter test --machine` over many files, parses the JSON event
-/// stream into per-suite results and kills runs that hang.
+/// Runs `flutter test --machine` or `dart test --reporter json` over many
+/// files, parses the JSON event stream into per-suite results and kills runs
+/// that hang.
 library;
 
 import 'dart:async';
@@ -73,7 +74,7 @@ class TestRunner {
     int chunkSize = 200,
     String label = '',
   }) async {
-    // `flutter test` runs per package: tests of an extra test package (e.g.
+    // `flutter test` and `dart test` run per package: tests of an extra test package (e.g.
     // example/) run from that package's root.
     final byRoot = <String, List<String>>{};
     for (final f in files) {
@@ -169,24 +170,24 @@ class TestRunner {
     int? concurrency,
     bool failFast,
   ) async {
+    final flutter = project.usesFlutter;
     final args = [
-      ...project.flutterCmd.skip(1),
+      ...project.sdkCmd.skip(1),
       'test',
-      '--machine',
-      '--no-pub',
+      if (flutter) ...['--machine', '--no-pub'] else ...['--reporter', 'json'],
       if (concurrency != null) '--concurrency=$concurrency',
-      if (coveragePath != null) ...[
+      if (flutter && coveragePath != null) ...[
         '--coverage',
         '--coverage-path',
         coveragePath,
       ],
       if (testTimeout != null) '--timeout=${testTimeout.inSeconds}s',
-      if (updateGoldens) '--update-goldens',
+      if (flutter && updateGoldens) '--update-goldens',
       if (failFast) '--fail-fast',
       ...files.map((f) => p.relative(f, from: cwd)),
     ];
     final proc = await Process.start(
-      project.flutterCmd.first,
+      project.sdkCmd.first,
       args,
       workingDirectory: cwd,
     );
@@ -225,6 +226,22 @@ class TestRunner {
             overdue[t.suite] = t.name;
             handled.add(id);
           }
+        }
+        if (overdue.isNotEmpty && !flutter) {
+          // `dart test` runs every suite in an isolate of one process, so a
+          // synchronous infinite loop can only be stopped by killing the
+          // whole run. Suites that were still running are run again.
+          killed = true;
+          overdue.forEach((suite, name) {
+            final s = suitesById[suite];
+            if (s != null) {
+              s.timedOut = true;
+              s.hungTest = name;
+            }
+          });
+          log?.call('  killed a test run with ${overdue.length} hung suite(s)');
+          await _killTree(proc.pid);
+          return;
         }
         if (overdue.isNotEmpty) {
           // A synchronous infinite loop pins a CPU and cannot be stopped by
@@ -374,7 +391,9 @@ class TestRunner {
     watchdog.cancel();
     _current = null;
     if (!killed && byPath.isEmpty && files.isNotEmpty) {
-      throw StateError('flutter test produced no results.\n$stderrBuf');
+      throw StateError(
+        '`${project.sdkCmd.join(' ')} test` produced no results.\n$stderrBuf',
+      );
     }
     // Suites that were never reported (e.g. killed before start).
     final out = <String, SuiteResult>{};

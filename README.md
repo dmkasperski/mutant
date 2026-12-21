@@ -21,7 +21,8 @@ Surviving mutants:
 
 ## Features
 
-- **Flutter-native.** Runs `flutter test` — unit, widget and golden tests.
+- **Flutter-native.** Runs `flutter test` — unit, widget and golden tests. A package that doesn't
+  depend on Flutter runs with `dart test`.
 - **Golden tests are first-class.** Kills by goldens are reported separately; UI mutants (remove a
   child, empty a `Text`, zero a padding) are only made where goldens can see them; when goldens fail
   on clean code because of pixel differences between machines, they are re-baselined for the run and
@@ -71,7 +72,8 @@ Run from the package root (the directory with `pubspec.yaml`):
 | A library whose `example/` app tests it too | `mutant run --all --test-package example` |
 
 The project's Flutter is used for tests: `fvm` is detected; anything else via
-`--flutter "<command>"`. `mutant --help` lists every option.
+`--flutter "<command>"`. A package that doesn't depend on Flutter runs its tests with `dart test`.
+`mutant --help` lists every option.
 
 **Don't edit the package while a run is in progress** — mutants are written into `lib/` in place
 and restored at the end.
@@ -185,8 +187,9 @@ Then ask: *"run mutation testing on this branch and fix what it finds"*.
 4. **Baseline** — your tests run once with every mutant off, recording which mutants each test file
    executes. Tests that fail on clean code are excluded (goldens are re-baselined first).
 5. **Mutants** — for each mutant, a tiny wrapper next to each relevant test file switches it on; the
-   wrappers run in a few `flutter test` invocations. Hangs are detected and killed per process;
-   timeouts are confirmed in isolation, so a busy machine does not produce false kills.
+   wrappers run in a few `flutter test` (or `dart test`) invocations. Hangs are detected and killed:
+   per process under `flutter test`, and as a whole run under `dart test`, whose suites share one
+   process. Timeouts are confirmed in isolation, so a busy machine does not produce false kills.
 6. **Restore** — sources, goldens and generated files are put back and verified.
 
 ## Limitations

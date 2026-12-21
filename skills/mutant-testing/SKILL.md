@@ -98,7 +98,8 @@ going past the first batch.
   Under fake time, capture a future's result with `.then` instead of awaiting it.
 - Never change `lib/` to make a mutant die. Never run `--update-goldens` on existing goldens. Add
   golden tests only if the project already uses goldens, and list the new PNG files.
-- Run each new or changed test file first: `flutter test <file>` — it must pass on the current code.
+- Run each new or changed test file first: `flutter test <file>`, or `dart test <file>` in a package
+  without Flutter — it must pass on the current code.
   If it fails, you found a **bug in the code**: stop and report it instead of bending the test.
 
 ## 6. Re-verify
