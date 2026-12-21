@@ -67,6 +67,36 @@ dev_dependencies:
       );
     });
 
+    test('is true for a dependency on the Flutter SDK written on one line', () {
+      expect(
+        Project.dependsOnFlutter('''
+name: app
+dev_dependencies:
+  flutter_test: {sdk: flutter}
+'''),
+        isTrue,
+      );
+    });
+
+    test('is true for a dependency on the Flutter SDK in quotes', () {
+      expect(
+        Project.dependsOnFlutter('''
+name: app
+dependencies:
+  flutter:
+    sdk: "flutter"
+'''),
+        isTrue,
+      );
+    });
+
+    test('throws a StateError for a pubspec that is not valid YAML', () {
+      expect(
+        () => Project.dependsOnFlutter('name: app\ndependencies: [\n'),
+        throwsStateError,
+      );
+    });
+
     test('is false for a package that depends on package:test only', () {
       expect(
         Project.dependsOnFlutter('''

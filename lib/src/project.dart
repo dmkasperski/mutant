@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import 'model.dart';
 
@@ -134,10 +135,31 @@ class Project {
     return project;
   }
 
-  /// Whether the pubspec in [pubspec] has a dependency on the Flutter SDK,
-  /// such as `flutter_test: {sdk: flutter}`.
-  static bool dependsOnFlutter(String pubspec) =>
-      RegExp(r'^\s+sdk:\s*flutter\s*$', multiLine: true).hasMatch(pubspec);
+  /// Whether the pubspec in [pubspec] has a dependency or a dev dependency on
+  /// the Flutter SDK, such as `flutter_test: {sdk: flutter}`.
+  static bool dependsOnFlutter(String pubspec) {
+    final Object? yaml;
+    try {
+      yaml = loadYaml(pubspec);
+    } on YamlException catch (e) {
+      throw StateError('pubspec.yaml is not valid YAML: ${e.message}');
+    }
+    return switch (yaml) {
+      final Map<Object?, Object?> fields =>
+        ['dependencies', 'dev_dependencies'].any(
+          (key) => switch (fields[key]) {
+            final Map<Object?, Object?> dependencies => dependencies.values.any(
+              (dependency) => switch (dependency) {
+                {'sdk': 'flutter'} => true,
+                _ => false,
+              },
+            ),
+            _ => false,
+          },
+        ),
+      _ => false,
+    };
+  }
 
   /// Whether [dir] or one of its ancestors has an fvm config. fvm itself
   /// looks up the tree, so a monorepo pins Flutter once at its root.
