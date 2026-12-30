@@ -133,6 +133,33 @@ class Mutant {
     if (killedBy != null) 'killedBy': killedBy!.toJson(),
     'durationMs': durationMs,
   };
+
+  /// Statuses that a later run can take over from an earlier report: the
+  /// ones that running the mutant decided.
+  static const resumable = {
+    MutantStatus.killed,
+    MutantStatus.timeout,
+    MutantStatus.survived,
+    MutantStatus.noCoverage,
+    MutantStatus.invalid,
+  };
+
+  /// Takes over the result of this mutant from [json], an entry of an
+  /// earlier report's `mutants`. Returns false and changes nothing when
+  /// the entry's status is not in [resumable].
+  bool resumeFrom(Map<String, Object?> json) {
+    final status = MutantStatus.values.asNameMap()[json['status']];
+    if (!resumable.contains(status)) return false;
+    this.status = status!;
+    reason = json['reason'] as String?;
+    testsRun.addAll((json['testsRun'] as List? ?? const []).cast<String>());
+    durationMs = json['durationMs'] as int? ?? 0;
+    killedBy = switch (json['killedBy']) {
+      final Map<String, Object?> k => KillInfo.fromJson(k),
+      _ => null,
+    };
+    return true;
+  }
 }
 
 class KillInfo {
@@ -142,6 +169,12 @@ class KillInfo {
     required this.golden,
     required this.message,
   });
+
+  KillInfo.fromJson(Map<String, Object?> json)
+    : testFile = json['testFile'] as String,
+      test = json['test'] as String,
+      golden = json['golden'] as bool,
+      message = json['message'] as String;
 
   final String testFile;
   final String test;

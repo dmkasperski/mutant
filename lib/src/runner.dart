@@ -72,6 +72,7 @@ class TestRunner {
     bool failFast = false,
     int chunkSize = 200,
     String label = '',
+    void Function(Map<String, SuiteResult> results)? onResults,
   }) async {
     // `flutter test` runs per package: tests of an extra test package (e.g.
     // example/) run from that package's root.
@@ -95,6 +96,7 @@ class TestRunner {
           failFast: failFast,
           chunkSize: chunkSize,
           label: label,
+          onResults: onResults,
         ),
       );
     }
@@ -114,6 +116,7 @@ class TestRunner {
     required bool failFast,
     required int chunkSize,
     required String label,
+    required void Function(Map<String, SuiteResult> results)? onResults,
   }) async {
     final results = <String, SuiteResult>{};
     var remaining = [...files];
@@ -130,11 +133,17 @@ class TestRunner {
         concurrencyOverride ?? concurrency,
         failFast,
       );
-      results.addEntries(r.entries.where((e) => e.value.completed));
+      final completed = {
+        for (final e in r.entries)
+          if (e.value.completed) e.key: e.value,
+      };
+      results.addAll(completed);
+      if (completed.isNotEmpty) onResults?.call(completed);
       final notDone = chunk.where((f) => !(r[f]?.completed ?? false)).toList();
       final progressed = notDone.length < chunk.length;
       if (notDone.isNotEmpty && (!progressed || ++attempts > 50)) {
         // No progress: record what we have as errors so we do not loop.
+        final marked = <String, SuiteResult>{};
         for (final f in notDone) {
           final s = r[f] ?? SuiteResult(f);
           if (s.firstMs != null) {
@@ -146,8 +155,10 @@ class TestRunner {
             s.loadMessage ??=
                 'Suite did not complete (runner made no progress)';
           }
-          results[f] = s;
+          marked[f] = s;
         }
+        results.addAll(marked);
+        onResults?.call(marked);
         remaining = remaining.skip(chunk.length).toList();
         continue;
       }
