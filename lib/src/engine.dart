@@ -691,7 +691,7 @@ Future<void> main() async {
   /// Timeouts under a loaded machine can be flaky: re-run each timed-out
   /// (mutant, test file) pair alone with a generous timeout. If it passes,
   /// the "kill" was noise: the mutant goes back to pending and is run against
-  /// its remaining test files.
+  /// its remaining test files, including those whose result was ignored.
   Future<void> _confirmTimeouts(List<Mutant> runnable) async {
     final suspects = runnable
         .where(
@@ -724,7 +724,9 @@ Future<void> main() async {
         flaky++;
         m.reason = 'a timeout seen under load did not reproduce when run alone';
         for (final t in m.testFiles) {
-          if (!m.testsRun.contains(t)) rest.add((m, t));
+          if (!m.testsRun.contains(t) || _ignored.contains((m, t))) {
+            rest.add((m, t));
+          }
         }
       }
     }
@@ -778,10 +780,16 @@ Future<void> main() async {
     });
   }
 
+  /// Pairs that ran when the mutant was already decided: their result was ignored.
+  final Set<(Mutant, String)> _ignored = {};
+
   void _apply(Mutant m, String testRel, SuiteResult s) {
     m.testsRun.add(testRel);
     m.durationMs += s.durationMs;
-    if (m.status != MutantStatus.pending) return;
+    if (m.status != MutantStatus.pending) {
+      _ignored.add((m, testRel));
+      return;
+    }
     if (s.loadError) {
       m.status = MutantStatus.invalid;
       m.reason = 'test wrapper failed to load: ${_firstLine(s.loadMessage)}';
