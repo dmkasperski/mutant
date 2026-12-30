@@ -106,6 +106,12 @@ Future<void> _main(List<String> argv) async {
       'only',
       help: 'Only these mutant keys/ids (re-check after adding tests).',
     )
+    ..addOption(
+      'resume',
+      help:
+          'A report of an earlier run with the same options, e.g. one that was '
+          'interrupted: its finished mutants are taken over, the rest are run.',
+    )
     ..addFlag('dry-run', negatable: false, help: 'Only list mutants.')
     ..addFlag(
       'coverage',
@@ -216,6 +222,8 @@ Future<void> _main(List<String> argv) async {
     stderr.writeln('[$t s] $s');
   }
 
+  final resumePath = cmd['resume'] as String?;
+  final resume = resumePath == null ? null : _readMutants(resumePath);
   final files = cmd['files'] as List<String>;
   final opts = EngineOptions(
     diffBase: cmd['diff'] as String?,
@@ -242,8 +250,35 @@ Future<void> _main(List<String> argv) async {
     testTimeout: cmd['test-timeout'] == null
         ? null
         : Duration(seconds: int.parse(cmd['test-timeout'] as String)),
+    resume: resume ?? const [],
   );
-  final engine = Engine(project, opts, log: log);
+  final reportDir =
+      (cmd['report-dir'] as String?) ?? p.join(project.workDir, 'reports');
+  late final Engine engine;
+  late final String base;
+  Map<String, Object?> writeReport() {
+    final json = engine.toJson();
+    Directory(reportDir).createSync(recursive: true);
+    File('$base.json')
+        .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(json));
+    return json;
+  }
+
+  engine = Engine(
+    project,
+    opts,
+    log: log,
+    saveReport: () {
+      writeReport();
+      return '$base.json';
+    },
+  );
+  final stamp = engine.startedAt
+      .toIso8601String()
+      .replaceAll(':', '-')
+      .split('.')
+      .first;
+  base = p.join(reportDir, '${project.name}_$stamp');
   var failed = false;
   try {
     await engine.run();
@@ -254,18 +289,7 @@ Future<void> _main(List<String> argv) async {
     stderr.writeln(e is StateError ? 'ERROR: ${e.message}' : 'ERROR: $e\n$st');
   }
 
-  final json = engine.toJson();
-  final reportDir =
-      (cmd['report-dir'] as String?) ?? p.join(project.workDir, 'reports');
-  Directory(reportDir).createSync(recursive: true);
-  final stamp = engine.startedAt
-      .toIso8601String()
-      .replaceAll(':', '-')
-      .split('.')
-      .first;
-  final base = p.join(reportDir, '${project.name}_$stamp');
-  File('$base.json')
-      .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(json));
+  final json = writeReport();
   final s = json['summary'] as Map;
   if (!quiet) stderr.write('\n${renderSummary(json)}');
   final belowThreshold =
@@ -308,4 +332,22 @@ Future<void> _main(List<String> argv) async {
     }),
   );
   exit(failed ? 1 : (belowThreshold ? 2 : 0));
+}
+
+/// Returns the `mutants` of the report at [path], or exits with a usage error.
+List<Map<String, Object?>> _readMutants(String path) {
+  try {
+    final json = jsonDecode(File(path).readAsStringSync());
+    if (json case {'tool': 'mutant', 'mutants': final List<Object?> mutants}) {
+      return mutants.cast<Map<String, Object?>>();
+    }
+  } on FileSystemException catch (e) {
+    stderr.writeln('--resume: cannot read $path: ${e.message}');
+    exit(64);
+  } on FormatException catch (e) {
+    stderr.writeln('--resume: $path is not JSON: ${e.message}');
+    exit(64);
+  }
+  stderr.writeln('--resume: $path is not a mutant report.');
+  exit(64);
 }
